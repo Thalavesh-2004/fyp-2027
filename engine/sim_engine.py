@@ -7,17 +7,13 @@
   slices). Batches are identical to Spark's Kafka source with
   ``maxOffsetsPerTrigger = events_per_batch`` on a pre-loaded topic.
 * Tasks run the same ``engine.task_fn.execute_task`` as Spark executors.
-* Latency comes from a deterministic cost model (``sim_timing``), not wall
-  clock: executors run in parallel, tasks on one executor run sequentially,
-  and an injected DELAY adds its full delay. Measured latency comes only from
-  SparkEngine.
-* Placement in ``none`` mode follows a native-scheduler model: partition ``p`` of
-  batch ``b`` runs on ``executors[(p + b) % N]`` (every executor touches every
-  partition over time, as with Spark's locality-free scheduling).
+* Latency comes from a deterministic cost model (``engine.sim_backend``), not
+  wall clock. Measured latency comes only from SparkEngine.
+* Every defence mode, ``none`` included, runs through the shared control plane
+  (``verification.precommit.DefensePipeline``) that SparkEngine also uses.
 
-Stage 0.5 implements defence mode ``none`` only. The control plane plugs in
-through ``process_batch`` in Stage 1; any other mode is refused, never silently
-replaced.
+The engine adds only what the control plane must never see: the ground-truth
+oracle labels (``tasks.tampered``, ``oracle_eval``) used for evaluation.
 """
 from __future__ import annotations
 
@@ -25,26 +21,26 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import yaml
 
 from attacks.model import AttackModel
 from core.config import Config
-from core.events import Slice
-from core.partials import Partials, merge_partials
+from core.partials import Partials, SensorPartial, merge_partials
 from core.provenance import git_commit, utc_now
+from engine.sim_backend import SimBackend
 from engine.sink import IdempotentSink
-from engine.task_fn import ROLE_PRIMARY, TaskOutput, TaskSpec, execute_task
+from engine.task_fn import TaskOutput
 from ground_truth import oracle
 from producer.event_log import EventLog, batch_slices
 from producer.generator import generate_events
 from storage.repository import Repository
 from verification.canonicalizer import output_hash
+from verification.modes import mode_spec
+from verification.precommit import BatchOutcome, DefensePipeline
 
 log = logging.getLogger(__name__)
-
-IMPLEMENTED_MODES = ("none",)
 
 
 @dataclass
@@ -60,30 +56,17 @@ class SimEngine:
     def __init__(self, cfg: Config, repo: Optional[Repository] = None):
         if cfg.experiment.engine != "sim":
             raise ValueError("SimEngine requires experiment.engine == 'sim'")
-        if cfg.defense.mode not in IMPLEMENTED_MODES:
-            raise NotImplementedError(
-                f"defense.mode '{cfg.defense.mode}' is not implemented yet (Stage 0.5 supports {IMPLEMENTED_MODES})")
         self.cfg = cfg
+        self.spec = mode_spec(cfg.defense)
         self.repo = repo or Repository(cfg.storage.resolved_db_path())
         self.executors: List[str] = list(cfg.cluster.executors)
         self.attack = AttackModel(cfg.attack, cfg.workload, cfg.seed)
         self.log = EventLog(generate_events(cfg.workload, cfg.seed), cfg.workload.partitions)
+        self.backend = SimBackend(cfg, self.log, self.attack)
         self.run_id = cfg.run_id
+        self.pipeline = DefensePipeline(cfg, self.backend, self.run_id)
         self.output_dir = Path(cfg.storage.resolved_output_dir()) / self.run_id
-
-    # ------------------------------------------------------------------
-    def placement(self, batch_id: int, s: Slice) -> str:
-        return self.executors[(s.partition + batch_id) % len(self.executors)]
-
-    def _task_cost_ms(self, out: TaskOutput) -> float:
-        t = self.cfg.sim_timing
-        return t.task_overhead_ms + t.per_record_us * out.input_count / 1000.0 + out.injected_delay_ms
-
-    def run_primary(self, batch_id: int, s: Slice, executor_id: str) -> TaskOutput:
-        spec = TaskSpec(batch_id=batch_id, slice=s, role=ROLE_PRIMARY)
-        out = execute_task(spec, self.log.read(s), executor_id, self.attack, sleep=None)
-        out.duration_ms = self._task_cost_ms(out)
-        return out
+        self._expected_cache: Dict[Tuple[int, int, int], Dict] = {}
 
     # ------------------------------------------------------------------
     def run(self) -> RunResult:
@@ -94,7 +77,7 @@ class SimEngine:
         a = cfg.attack
         self.repo.begin_run({
             "run_id": self.run_id, "experiment_id": cfg.experiment.id, "name": cfg.experiment.name,
-            "engine": "sim", "defense_mode": cfg.defense.mode, "trust_model": None,
+            "engine": "sim", "defense_mode": cfg.defense.mode, "trust_model": self.spec.trust_model,
             "seed": cfg.seed, "repetition": cfg.experiment.repetition, "git_commit": git_commit(),
             "config_hash": cfg.config_hash(), "config_json": json.dumps(cfg.to_dict(), sort_keys=True),
             "n_executors": len(self.executors), "n_partitions": cfg.workload.partitions,
@@ -106,10 +89,13 @@ class SimEngine:
             "status": "running",
         })
         sink = IdempotentSink(self.output_dir / "sink.jsonl")
-        rows: Dict[str, List[Dict]] = {"batches": [], "tasks": [], "committed_outputs": [], "oracle_eval": []}
+        rows: Dict[str, List[Dict]] = {t: [] for t in (
+            "batches", "tasks", "committed_outputs", "oracle_eval", "verification_events", "verification_votes",
+            "trust_history", "scheduler_events", "pi_controller_log")}
         try:
             for batch_id in range(cfg.num_batches):
-                self._run_batch(batch_id, sink, rows)
+                outcome = self.pipeline.process_batch(batch_id, batch_slices(cfg.workload, batch_id))
+                self._record(outcome, sink, rows)
             rows["oracle_eval"].extend(self._final_eval(rows["committed_outputs"]))
             self.repo.insert_many(rows)
             self.repo.finish_run(self.run_id, utc_now(), "completed")
@@ -123,11 +109,48 @@ class SimEngine:
                                                       encoding="utf-8")
         return RunResult(self.run_id, summary, self.output_dir)
 
-    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------ evaluation-side bookkeeping
+    def _expected(self, batch_id: int, o: TaskOutput) -> Dict:
+        key = (o.spec.slice.partition, o.spec.slice.offset_start, o.spec.slice.offset_end)
+        if key not in self._expected_cache:
+            self._expected_cache[key] = oracle.expected_stats(self.log.read(o.spec.slice))
+        return self._expected_cache[key]
+
+    def _task_row(self, batch_id: int, o: TaskOutput) -> Dict:
+        actual = {k: v.to_dict() for k, v in o.partials.items()}
+        return {
+            "run_id": self.run_id, "batch_id": batch_id, "partition_id": o.spec.slice.partition,
+            "role": o.spec.role, "replica": o.spec.replica, "executor_id": o.executor_id, "host": None,
+            "offset_start": o.spec.slice.offset_start, "offset_end": o.spec.slice.offset_end,
+            "input_count": o.input_count, "processed_count": o.processed_count,
+            "duration_ms": o.duration_ms, "output_hash": output_hash(batch_id, o.spec.slice, o.partials),
+            "attack_active": o.attack_active, "attack_type": o.attack_type,
+            "records_modified": o.records_modified, "records_dropped": o.records_dropped,
+            "partials_forged": o.partials_forged, "injected_delay_ms": o.injected_delay_ms,
+            "tampered": not oracle.is_correct(actual, self._expected(batch_id, o)),
+            "delayed": o.injected_delay_ms > 0,
+        }
+
+    def _record(self, out: BatchOutcome, sink: IdempotentSink, rows: Dict[str, List[Dict]]) -> None:
+        b = out.batch_id
+        rows["batches"].append({
+            "run_id": self.run_id, "batch_id": b, "n_events": out.records, "latency_ms": out.latency_ms,
+            "compute_ms": out.compute_ms, "verify_ms": out.verify_ms, "commit_ms": out.commit_ms,
+            "tasks_primary": len(out.primaries),
+            "tasks_verify": len(out.verifier_outputs) + len(out.driver_outputs) + len(out.canary_outputs),
+            "records_reexecuted": out.records_reexecuted,
+        })
+        for group in (out.primaries, out.speculative, out.verifier_outputs, out.canary_outputs, out.driver_outputs):
+            rows["tasks"].extend(self._task_row(b, o) for o in group)
+        for table, extra in out.rows.items():
+            rows[table].extend(extra)
+        rows["committed_outputs"].extend(
+            sink.commit(self.run_id, b, out.committed, out.verified_by_sensor, out.recovered_by_sensor))
+        records = [r for s in batch_slices(self.cfg.workload, b) for r in self.log.read(s)]
+        rows["oracle_eval"].extend(self._eval_rows(b, out.committed, oracle.expected_stats(records)))
+
     def _final_eval(self, committed_rows: List[Dict]) -> List[Dict]:
         """Run-level correctness per sensor (stored as ``oracle_eval.batch_id = -1``)."""
-        from core.partials import SensorPartial
-
         committed = merge_partials(
             {r["sensor_id"]: SensorPartial(**{k: r[k] for k in SensorPartial.__dataclass_fields__})}
             for r in committed_rows)
@@ -149,43 +172,3 @@ class SimEngine:
                 "committed_avg_temp": committed[sensor_id].avg_temperature if act else None,
             })
         return out
-
-    def _run_batch(self, batch_id: int, sink: IdempotentSink, rows: Dict[str, List[Dict]]) -> None:
-        slices = batch_slices(self.cfg.workload, batch_id)
-        outputs: List[TaskOutput] = [self.run_primary(batch_id, s, self.placement(batch_id, s)) for s in slices]
-
-        # Defence mode "none": Spark marks every task SUCCESS and commits it unverified.
-        committed: Partials = merge_partials(o.partials for o in outputs)
-
-        # Modeled latency: parallel executors, sequential tasks per executor.
-        per_executor: Dict[str, float] = {}
-        for o in outputs:
-            per_executor[o.executor_id] = per_executor.get(o.executor_id, 0.0) + o.duration_ms
-        compute_ms = max(per_executor.values()) if per_executor else 0.0
-        commit_ms = self.cfg.sim_timing.driver_commit_ms
-        rows["batches"].append({
-            "run_id": self.run_id, "batch_id": batch_id, "n_events": sum(o.input_count for o in outputs),
-            "latency_ms": compute_ms + commit_ms, "compute_ms": compute_ms, "verify_ms": 0.0,
-            "commit_ms": commit_ms, "tasks_primary": len(outputs), "tasks_verify": 0, "records_reexecuted": 0,
-        })
-
-        for o in outputs:
-            expected = oracle.expected_stats(self.log.read(o.spec.slice))
-            actual = {k: v.to_dict() for k, v in o.partials.items()}
-            rows["tasks"].append({
-                "run_id": self.run_id, "batch_id": batch_id, "partition_id": o.spec.slice.partition,
-                "role": o.spec.role, "replica": o.spec.replica, "executor_id": o.executor_id, "host": None,
-                "offset_start": o.spec.slice.offset_start, "offset_end": o.spec.slice.offset_end,
-                "input_count": o.input_count, "processed_count": o.processed_count,
-                "duration_ms": o.duration_ms, "output_hash": output_hash(batch_id, o.spec.slice, o.partials),
-                "attack_active": o.attack_active, "attack_type": o.attack_type,
-                "records_modified": o.records_modified, "records_dropped": o.records_dropped,
-                "partials_forged": o.partials_forged, "injected_delay_ms": o.injected_delay_ms,
-                "tampered": not oracle.is_correct(actual, expected), "delayed": o.injected_delay_ms > 0,
-            })
-
-        rows["committed_outputs"].extend(
-            sink.commit(self.run_id, batch_id, committed, verified={}, recovered={}))
-
-        batch_records = [r for s in slices for r in self.log.read(s)]
-        rows["oracle_eval"].extend(self._eval_rows(batch_id, committed, oracle.expected_stats(batch_records)))

@@ -97,8 +97,8 @@ CREATE TABLE IF NOT EXISTS verification_events (
     partition_id     INTEGER NOT NULL,
     primary_executor TEXT NOT NULL,
     trigger          TEXT,                      -- sampled | suspect | invariant | timing | canary | replication
-    verdict          TEXT,                      -- PASS | FAIL | TIE_BROKEN | FALLBACK | INVARIANT_FAIL
-    reason           TEXT,
+    verdict          TEXT,                      -- PASS | FAIL | INVARIANT_FAIL | LATE (timing; not integrity)
+    reason           TEXT,                      -- quorum | tie_broken | fallback | driver_only | z=.. (LATE)
     k_requested      INTEGER,
     k_obtained       INTEGER,
     driver_fallback  INTEGER,

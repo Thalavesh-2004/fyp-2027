@@ -8,10 +8,11 @@ Detection is scored per primary task (one per (batch, partition)):
 
 * positive label  = oracle says the committed-candidate output was tampered
 * predicted flag  = a verification event with an integrity verdict
-  (``FAIL``, ``TIE_BROKEN``, ``INVARIANT_FAIL``) for that (batch, partition)
+  (``FAIL`` or ``INVARIANT_FAIL``) for that (batch, partition)
 
 DELAY outputs are correct, so they are not integrity positives. Timeliness
-detection is reported separately (Stage 1).
+detection is scored separately: a LATE event against the injector's
+``delayed`` label.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from typing import Dict, List, Optional, Sequence
 
 from storage.repository import Repository
 
-INTEGRITY_VERDICTS = ("FAIL", "TIE_BROKEN", "INVARIANT_FAIL")
+INTEGRITY_VERDICTS = ("FAIL", "INVARIANT_FAIL")
 
 
 def percentile(values: Sequence[float], q: float) -> float:
@@ -92,10 +93,31 @@ def summarize_run(repo: Repository, run_id: str) -> Dict:
     reexec = sum(b["records_reexecuted"] or 0 for b in batches)
     total_time_s = sum(latencies) / 1000.0
 
-    quarantine = repo.query(
-        "SELECT MIN(batch_id) AS first FROM scheduler_events WHERE run_id = ? AND action = 'QUARANTINE' "
-        "AND executor_id IN (SELECT value FROM json_each(?))", (run_id, exp["byzantine_executors"] or "[]"))
-    first_q = quarantine[0]["first"] if quarantine else None
+    byzantine = json.loads(exp["byzantine_executors"] or "[]")
+    cfg = json.loads(exp["config_json"])
+    attack_start = int(cfg.get("attack", {}).get("schedule", {}).get("start", 0))
+    q_events = repo.query("SELECT batch_id, executor_id FROM scheduler_events WHERE run_id = ? "
+                          "AND action = 'QUARANTINE' ORDER BY batch_id", (run_id,))
+    byz_q = [r["batch_id"] for r in q_events if r["executor_id"] in byzantine]
+    first_q = (byz_q[0] - attack_start) if byz_q else None
+    honest_quarantines = sum(1 for r in q_events if r["executor_id"] not in byzantine)
+    first_detect = repo.query(
+        f"SELECT MIN(batch_id) AS b FROM verification_events WHERE run_id = ? AND verdict IN "
+        f"({','.join('?' * len(INTEGRITY_VERDICTS))}) AND primary_executor IN (SELECT value FROM json_each(?))",
+        (run_id, *INTEGRITY_VERDICTS, exp["byzantine_executors"] or "[]"))[0]["b"]
+
+    late = {(r["batch_id"], r["partition_id"]) for r in repo.query(
+        "SELECT batch_id, partition_id FROM verification_events WHERE run_id = ? AND verdict = 'LATE'", (run_id,))}
+    t_tp = sum(1 for t in tasks if t["delayed"] and (t["batch_id"], t["partition_id"]) in late)
+    t_fp = sum(1 for t in tasks if not t["delayed"] and (t["batch_id"], t["partition_id"]) in late)
+    t_pos = sum(1 for t in tasks if t["delayed"])
+    vcount = repo.query(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(driver_fallback), 0) AS drv, "
+        "COALESCE(SUM(CASE WHEN reason LIKE 'tie_broken%' THEN 1 ELSE 0 END), 0) AS ties, "
+        "COALESCE(SUM(CASE WHEN reason LIKE 'fallback%' THEN 1 ELSE 0 END), 0) AS fb "
+        "FROM verification_events WHERE run_id = ? AND verdict != 'LATE'", (run_id,))[0]
+    # committed tampered outputs that slipped through (tampered primary, not recovered)
+    residual = n_tampered - tampered_recovered
 
     cells_corrupted = sum(1 for c in cells if not c["correct"])
     summary = {
@@ -123,13 +145,25 @@ def summarize_run(repo: Repository, run_id: str) -> Dict:
         "tampered_recovered": tampered_recovered,
         "recovery_rate": _ratio(tampered_recovered, n_tampered),
         "batches_to_quarantine": first_q,
+        "batches_to_first_detection": (first_detect - attack_start) if first_detect is not None else None,
+        "honest_quarantines": honest_quarantines,
+        "residual_tampered_committed": residual,
+        "verifications": vcount["n"],
+        "driver_recomputes": vcount["drv"],
+        "tie_breaks": vcount["ties"],
+        "driver_fallbacks": vcount["fb"],
+        "timing_true_positives": t_tp,
+        "timing_false_positives": t_fp,
+        "timing_recall": _ratio(t_tp, t_pos),
+        "timing_precision": _ratio(t_tp, t_tp + t_fp),
         "records_reexecuted": reexec,
         "reexec_fraction": _ratio(reexec, total_events),
         "latency_avg_ms": sum(latencies) / len(latencies) if latencies else 0.0,
         "latency_p95_ms": percentile(latencies, 95),
         "throughput_eps": _ratio(total_events, total_time_s),
     }
-    row = dict(summary)
+    columns = {r["name"] for r in repo.query("PRAGMA table_info(run_summary)")}
+    row = {k: v for k, v in summary.items() if k in columns}
     row["metrics_json"] = json.dumps(summary, sort_keys=True)
     with repo.connect() as conn:
         conn.execute("DELETE FROM run_summary WHERE run_id = ?", (run_id,))

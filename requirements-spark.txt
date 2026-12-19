@@ -1,0 +1,4 @@
+# Cluster image (Python 3.10 + Spark 3.5.0). Installed by docker/spark/Dockerfile.
+-r requirements.txt
+pyspark==3.5.0
+requests>=2.31

@@ -46,6 +46,10 @@
   - Pre-commit verification inside `foreachBatch`, separate integrity trust $T_e$ and timeliness drift $D_e$, asymmetric EMA & forgetting-factor Beta-Bernoulli ($\lambda \approx 0.95$) (`D6`–`D8`).
   - Discrete PI overhead-budget controller + static priority score $S_e$ (`D9`).
   - Baselines: `none`, `invariants_only`, `spark_speculation`, `full_replication`, `static_sampling`, `trust_adaptive_ema`, `trust_adaptive_beta` (`D10`).
+- **Rework progress (branch `phase2-rework`; legacy prototype tagged `phase1-prototype`):**
+  - **Stage 0.5 done:** `core/` (validated config, keyed SHA-256 RNG `drng`, fixed-point, mergeable `SensorPartial`, `Record`/`Slice`), `producer/` (Uniform generator, 120k events / 200 batches x 600 over 6 partitions, round-robin partition layout, `EventLog` with Kafka offset semantics, real Kafka publisher), `attacks/` (executor-scoped model + schedules + `coordination: collude`; DELAY once per attacked task; WA aggregate-only; stealthy in-range variants), `engine/` (`task_fn` shared by both engines, `SimEngine` mode `none` only, idempotent sink), `ground_truth/oracle.py` (independent, exact-integer), `storage/` (fresh v2 schema incl. Stage 1-3 tables), `analysis/metrics.py` (all summaries computed from the DB), scenarios in `experiments/scenarios/`.
+  - SimEngine latency is **modeled** (virtual clock, `timing_kind='modeled'`); measured latency comes only from SparkEngine. Never mix them.
+  - Removed legacy: `streaming/`, `execution/`, `database/`, old `config/`, old dashboard/plots, `Makefile`, `scripts/`.
 - **Missing / Must Build in Phase II:**
   - Module 3 (`verification/`): Adaptive sampling + canonical SHA-256 + multi-verifier quorum + **pre-commit sink validation**.
   - Module 4 (`trust/`): Asymmetric EMA + Beta-Bernoulli trust registry + SQLite persistence.
@@ -64,7 +68,9 @@
 4. **Never Fabricate Benchmark Numbers:** Every metric, table, plot, or dashboard value MUST come from executed experiments stored in `output/experiments.db` or `output/experiment_results/*/metrics.json`.
 5. **Windows Environment & Commands:**
    - Python: `.\venv\Scripts\python.exe`
-   - Tests: `.\venv\Scripts\pytest.exe tests -v`
+   - Tests: `.\venv\Scripts\python.exe -m pytest` (tests are isolated to temp DBs; they must never touch `output/experiments.db`)
    - Docker Cluster: `docker compose up -d` / `docker compose down`
-   - Run baseline: `.\venv\Scripts\python.exe experiments/run_experiment.py --config config/baseline.yaml`
-6. **Preserve Phase-I Compatibility:** Keep deterministic `seed=42` reproducibility and ensure existing Phase-I unit/integration tests continue passing after every change.
+   - Run a scenario: `.\venv\Scripts\python.exe -m experiments.run_experiment --config experiments/scenarios/vc_20.yaml`
+   - Run every scenario over seeds: `.\venv\Scripts\python.exe -m experiments.run_experiment --all --seeds 42-51`
+   - Host venv is Python 3.13 (no PySpark there); the cluster image is Python 3.10. Keep all code 3.10-compatible.
+6. **Reproducibility:** Keep deterministic `seed=42` defaults and keyed (order-independent) randomness; the full test suite must pass after every change. Commit code before producing reportable runs so each run records a clean `git_commit`.

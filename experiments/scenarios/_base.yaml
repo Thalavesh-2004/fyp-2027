@@ -1,0 +1,14 @@
+# Shared defaults for every scenario. 1 of 6 executors (exec-3) is Byzantine unless overridden.
+experiment:
+  engine: sim
+  seed: 42
+workload:
+  total_events: 120000      # 200 micro-batches x 600 events
+  sensor_count: 5
+  partitions: 6
+  events_per_batch: 600
+  events_per_second: 2000
+cluster:
+  executors: [exec-1, exec-2, exec-3, exec-4, exec-5, exec-6]
+defense:
+  mode: none

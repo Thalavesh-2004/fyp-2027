@@ -1,8 +1,7 @@
-pyspark==3.5.0
-kafka-python==2.0.2
-pandas>=2.2.3
-numpy>=2.1.0
-matplotlib>=3.9.0
+# Host / SimEngine / tests (pure Python; works on Python 3.10-3.13).
+# PySpark is NOT needed here: Spark runs only inside the Docker cluster (see requirements-spark.txt).
 pyyaml==6.0.1
 pytest==8.0.2
-psutil==5.9.8
+kafka-python==2.2.15
+numpy>=1.26
+matplotlib>=3.8

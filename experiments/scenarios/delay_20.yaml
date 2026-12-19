@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: delay_20
+  name: "Delay 500 ms on 20% of tasks"
+attack:
+  enabled: true
+  type: DELAY
+  byzantine_executors: [exec-3]
+  task_probability: 0.20
+  delay_ms: 500

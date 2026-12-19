@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: wa_20_stealthy
+  name: "Wrong aggregation 20% (stealthy +0.3, in range)"
+attack:
+  enabled: true
+  type: WRONG_AGGREGATION
+  variant: stealthy
+  byzantine_executors: [exec-3]
+  intensity: 0.20

@@ -1,0 +1,9 @@
+include: _base.yaml
+experiment:
+  id: drop_20
+  name: "Drop computation 20%"
+attack:
+  enabled: true
+  type: DROP_COMPUTATION
+  byzantine_executors: [exec-3]
+  intensity: 0.20

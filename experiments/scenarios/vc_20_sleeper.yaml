@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: vc_20_sleeper
+  name: "Value corruption 20%, sleeper (from batch 100)"
+attack:
+  enabled: true
+  type: VALUE_CORRUPTION
+  byzantine_executors: [exec-3]
+  intensity: 0.20
+  schedule: {type: sleeper, start: 100}

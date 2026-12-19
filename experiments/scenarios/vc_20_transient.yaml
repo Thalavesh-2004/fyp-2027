@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: vc_20_transient
+  name: "Value corruption 20%, transient (batches 50-80)"
+attack:
+  enabled: true
+  type: VALUE_CORRUPTION
+  byzantine_executors: [exec-3]
+  intensity: 0.20
+  schedule: {type: transient, start: 50, end: 80}

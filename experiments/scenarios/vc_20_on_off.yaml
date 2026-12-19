@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: vc_20_on_off
+  name: "Value corruption 20%, on-off (10 on / 10 off)"
+attack:
+  enabled: true
+  type: VALUE_CORRUPTION
+  byzantine_executors: [exec-3]
+  intensity: 0.20
+  schedule: {type: on_off, start: 0, 'on': 10, 'off': 10}

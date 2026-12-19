@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: vc_20_stealthy
+  name: "Value corruption 20% (stealthy +0.5, in range)"
+attack:
+  enabled: true
+  type: VALUE_CORRUPTION
+  variant: stealthy
+  byzantine_executors: [exec-3]
+  intensity: 0.20

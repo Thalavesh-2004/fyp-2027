@@ -1,0 +1,10 @@
+include: _base.yaml
+experiment:
+  id: vc_20
+  name: "Value corruption 20% (overt +50)"
+attack:
+  enabled: true
+  type: VALUE_CORRUPTION
+  variant: overt
+  byzantine_executors: [exec-3]
+  intensity: 0.20

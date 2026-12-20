@@ -163,3 +163,30 @@ def test_partials_survive_json(small_workload_dict):
     p = SensorPartial.of("S001", 2512, 5050)
     d = encode(TaskOutput(TaskSpec(0, Slice(0, 0, 1)), "exec-1", {"S001": p}, 1, 1), "h", 1, 0)
     assert decode(json.loads(json.dumps(d)), "exec-1").partials == {"S001": p}
+
+
+# ---------------------------------------------------------------- provenance without git
+def test_provenance_without_git_binary(tmp_path, monkeypatch):
+    from core import provenance
+
+    git = tmp_path / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/phase2-rework\n")
+    (git / "refs" / "heads" / "phase2-rework").write_text("abc123\n")
+    monkeypatch.setattr(provenance, "REPO_ROOT", tmp_path)
+
+    def no_git(*a, **k):
+        raise OSError("git not installed")
+    monkeypatch.setattr(provenance.subprocess, "run", no_git)
+    monkeypatch.delenv("FYP_GIT_COMMIT", raising=False)
+    assert provenance.git_commit() == "abc123+unverified"
+    monkeypatch.setenv("FYP_GIT_COMMIT", "abc123")
+    assert provenance.git_commit() == "abc123"
+    monkeypatch.setenv("FYP_GIT_COMMIT", "abc123+dirty")
+    assert provenance.git_commit() == "abc123+dirty"
+    monkeypatch.setenv("FYP_GIT_COMMIT", "stale999")   # a stale claim is never trusted
+    assert provenance.git_commit() == "abc123+unverified"
+    (git / "refs" / "heads" / "phase2-rework").unlink()
+    (git / "packed-refs").write_text("# pack-refs\nabc123 refs/heads/phase2-rework\n")
+    monkeypatch.delenv("FYP_GIT_COMMIT")
+    assert provenance.git_commit() == "abc123+unverified"

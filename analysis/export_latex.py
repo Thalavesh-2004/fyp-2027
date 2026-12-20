@@ -46,7 +46,7 @@ def _header(engine: str, timing: str, runs: Sequence[Dict], what: str) -> str:
 
 def _table(caption: str, label: str, colspec: str, head: Sequence[str], rows: List[Sequence[str]],
            note: str) -> str:
-    lines = ["\\begin{table}[H]", "\\centering", "\\small", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
+    lines = ["\\begin{table}[htbp]", "\\centering", "\\small", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
              "\\resizebox{\\linewidth}{!}{%", f"\\begin{{tabular}}{{{colspec}}}", "\\toprule",
              " & ".join(head) + " \\\\", "\\midrule"]
     lines += [" & ".join(r) + " \\\\" for r in rows]

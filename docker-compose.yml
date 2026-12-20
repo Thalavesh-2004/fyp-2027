@@ -1,3 +1,28 @@
+# Cluster for SparkEngine: Kafka + Spark 3.5.0 standalone (Python 3.10 everywhere).
+#   docker compose build
+#   docker compose up -d                      # 6 workers x 1 core  -> 6 executors, 1 per host
+#   WORKER_CORES=2 docker compose up -d zookeeper kafka spark-master spark-driver \
+#       spark-worker-1 spark-worker-2 spark-worker-3   # 3 workers x 2 cores (2 executors per host)
+# The driver runs in `spark-driver` (client mode) with the repo mounted at /opt/spark-app.
+x-spark: &spark
+  image: fyp-spark:3.5.0-py310
+  build:
+    context: .
+    dockerfile: docker/spark/Dockerfile
+  networks: [spark-net]
+
+x-worker-env: &worker-env
+  SPARK_WORKER_CORES: ${WORKER_CORES:-1}
+  SPARK_WORKER_MEMORY: ${WORKER_MEMORY:-1g}
+  SPARK_DAEMON_MEMORY: 192m
+
+x-worker: &worker
+  <<: *spark
+  depends_on: [spark-master]
+  # The worker (and so its executors) registers under its container hostname spark-worker-k
+  # (SPARK_LOCAL_HOSTNAME, set per service below), so identity never depends on 172.18.x.y IPs.
+  command: ["spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
@@ -5,18 +30,14 @@ services:
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
-    ports:
-      - "2181:2181"
-    networks:
-      - spark-net
+      KAFKA_HEAP_OPTS: "-Xmx256m -Xms256m"
+    networks: [spark-net]
 
   kafka:
     image: confluentinc/cp-kafka:7.5.0
     container_name: kafka
-    depends_on:
-      - zookeeper
+    depends_on: [zookeeper]
     ports:
-      - "9092:9092"
       - "29092:29092"
     environment:
       KAFKA_BROKER_ID: 1
@@ -25,60 +46,65 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
-    networks:
-      - spark-net
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # topics are created explicitly with N partitions
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
+    networks: [spark-net]
 
   spark-master:
-    image: apache/spark:3.5.0
+    <<: *spark
     container_name: spark-master
     hostname: spark-master
     environment:
-      - SPARK_MASTER_HOST=spark-master
-      - SPARK_MASTER_PORT=7077
-      - SPARK_MASTER_WEBUI_PORT=8080
-    command: "/opt/spark/bin/spark-class org.apache.spark.deploy.master.Master -h spark-master -p 7077 --webui-port 8080"
+      SPARK_DAEMON_MEMORY: 256m
+    command: ["spark-class", "org.apache.spark.deploy.master.Master", "-h", "spark-master", "-p", "7077", "--webui-port", "8080"]
     ports:
       - "8080:8080"
-      - "7077:7077"
-    networks:
-      - spark-net
+
+  spark-driver:
+    <<: *spark
+    container_name: spark-driver
+    hostname: spark-driver
+    depends_on: [spark-master, kafka]
+    volumes:
+      - ./:/opt/spark-app
+    environment:
+      FYP_DB_PATH: /opt/spark-app/output/experiments.db
+      FYP_OUTPUT_DIR: /opt/spark-app/output
+      SPARK_LOCAL_HOSTNAME: spark-driver
+    command: ["sleep", "infinity"]
+    ports:
+      - "4040:4040"
 
   spark-worker-1:
-    image: apache/spark:3.5.0
+    <<: *worker
     container_name: spark-worker-1
     hostname: spark-worker-1
-    depends_on:
-      - spark-master
-    command: "/opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077 --webui-port 8081"
-    ports:
-      - "8081:8081"
-    networks:
-      - spark-net
-
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-1}
   spark-worker-2:
-    image: apache/spark:3.5.0
+    <<: *worker
     container_name: spark-worker-2
     hostname: spark-worker-2
-    depends_on:
-      - spark-master
-    command: "/opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077 --webui-port 8082"
-    ports:
-      - "8082:8082"
-    networks:
-      - spark-net
-
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-2}
   spark-worker-3:
-    image: apache/spark:3.5.0
+    <<: *worker
     container_name: spark-worker-3
     hostname: spark-worker-3
-    depends_on:
-      - spark-master
-    command: "/opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077 --webui-port 8083"
-    ports:
-      - "8083:8083"
-    networks:
-      - spark-net
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-3}
+  spark-worker-4:
+    <<: *worker
+    container_name: spark-worker-4
+    hostname: spark-worker-4
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-4}
+  spark-worker-5:
+    <<: *worker
+    container_name: spark-worker-5
+    hostname: spark-worker-5
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-5}
+  spark-worker-6:
+    <<: *worker
+    container_name: spark-worker-6
+    hostname: spark-worker-6
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-6}
 
 networks:
   spark-net:

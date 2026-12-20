@@ -64,3 +64,47 @@ def publish(bootstrap: str, topic: str, events: Sequence[Record]) -> int:
     finally:
         producer.close()
     return len(events)
+
+
+def content_digest(events: Sequence[Record]) -> str:
+    """Digest of exactly what ``publish`` would write (partition, offset, payload)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for rec in events:
+        h.update(f"{rec.partition}:{rec.offset}:".encode())
+        h.update(json.dumps(rec.to_message(), sort_keys=True, separators=(",", ":")).encode())
+    return h.hexdigest()
+
+
+def topic_holds(bootstrap: str, topic: str, partitions: int, per_partition: int) -> bool:
+    """True if ``topic`` exists with exactly ``partitions`` partitions, each holding offsets
+    ``[0, per_partition)``. Topic names embed the content digest, so this identifies the data."""
+    from kafka import KafkaConsumer, TopicPartition
+
+    consumer = KafkaConsumer(bootstrap_servers=bootstrap, group_id=None, enable_auto_commit=False)
+    try:
+        parts = consumer.partitions_for_topic(topic)
+        if not parts or len(parts) != partitions:
+            return False
+        tps = [TopicPartition(topic, p) for p in range(partitions)]
+        begin, end = consumer.beginning_offsets(tps), consumer.end_offsets(tps)
+        return all(begin[tp] == 0 and end[tp] == per_partition for tp in tps)
+    finally:
+        consumer.close()
+
+
+def ensure_topic(bootstrap: str, prefix: str, events: Sequence[Record], partitions: int) -> str:
+    """Publish ``events`` once to a topic named after their digest; reuse it when already complete."""
+    topic = f"{prefix}-{content_digest(events)[:16]}"
+    per_partition = len(events) // partitions
+    if topic_holds(bootstrap, topic, partitions, per_partition):
+        log.info("reusing topic %s", topic)
+        return topic
+    recreate_topic(bootstrap, topic, partitions)
+    t0 = time.time()
+    publish(bootstrap, topic, events)
+    if not topic_holds(bootstrap, topic, partitions, per_partition):
+        raise RuntimeError(f"topic {topic} does not hold the published events")
+    log.info("published %d events to %s in %.1fs", len(events), topic, time.time() - t0)
+    return topic

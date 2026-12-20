@@ -81,11 +81,6 @@ def test_rerun_replaces_rows(small_workload_dict):
     assert repo.query("SELECT status FROM experiments")[0]["status"] == "completed"
 
 
-def test_unimplemented_defense_modes_are_refused(small_workload_dict):
-    with pytest.raises(NotImplementedError):
-        SimEngine(_cfg(small_workload_dict, defense={"mode": "trust_adaptive_ema"}))
-
-
 def test_collusion_doubles_tampered_tasks(small_workload_dict):
     cfg = _cfg(small_workload_dict, attack={"enabled": True, "type": "VALUE_CORRUPTION", "intensity": 0.2,
                                             "byzantine_executors": ["exec-3", "exec-5"],

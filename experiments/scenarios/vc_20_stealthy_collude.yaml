@@ -1,0 +1,11 @@
+include: _base.yaml
+experiment:
+  id: vc_20_stealthy_collude
+  name: "Value corruption 20%, stealthy, 2 colluding executors (quorum boundary)"
+attack:
+  enabled: true
+  type: VALUE_CORRUPTION
+  variant: stealthy
+  byzantine_executors: [exec-3, exec-5]
+  coordination: collude
+  intensity: 0.20

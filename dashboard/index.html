@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trust-aware Byzantine detection: experiment results</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --good: #006c10; --bad: #c4321f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #f0605d;
+    --good: #53c556; --bad: #f0605d;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #f0605d;
+  --good: #53c556; --bad: #f0605d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; min-height: 100vh; padding: 24px 32px 48px; }
+h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+h2 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+.sub { color: var(--text-secondary); margin: 0 0 16px; }
+.meta { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; min-width: 220px; }
+.tile .k { color: var(--text-secondary); font-size: 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--axis); margin-bottom: 16px; }
+.tabs button { background: none; border: none; color: var(--text-secondary); padding: 8px 14px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; }
+.filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin: 10px 0 12px; }
+.filters label { display: flex; flex-direction: column; font-size: 12px; color: var(--text-secondary); gap: 3px; }
+select, .toggle { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--axis); border-radius: 6px; padding: 4px 8px; }
+.toggle { cursor: pointer; white-space: nowrap; }
+.banner { font-size: 12px; color: var(--text-secondary); border-left: 3px solid var(--axis); padding: 2px 8px; margin: 6px 0 10px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 13px; }
+th, td { padding: 5px 8px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; }
+th:first-child, td:first-child { text-align: left; }
+.scroll { overflow-x: auto; }
+.ok { color: var(--good); font-weight: 600; }
+.no { color: var(--bad); font-weight: 600; }
+.muted { color: var(--text-secondary); }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+svg .lbl { fill: var(--text-primary); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-secondary); margin: 4px 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 16px; height: 2px; border-radius: 1px; }
+#tip { position: fixed; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.15); padding: 6px 9px; font-size: 12px; display: none; z-index: 10; }
+#tip .row { display: flex; align-items: center; gap: 6px; }
+#tip b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+#tip .key { width: 12px; height: 2px; display: inline-block; }
+#tip .muted { font-size: 11px; }
+.err { color: var(--bad); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <div style="display:flex;justify-content:space-between;align-items:start;gap:12px">
+    <div>
+      <h1>Trust-aware adaptive scheduling with lightweight Byzantine detection</h1>
+      <p class="sub">Every value on this page is read live from <code id="dbpath">output/experiments.db</code>. Modeled (SimEngine) and measured (SparkEngine) results are kept apart.</p>
+    </div>
+    <button class="toggle" id="theme" type="button">Theme: auto</button>
+  </div>
+  <div class="meta" id="meta"></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="sim" aria-selected="true">Modeled · SimEngine</button>
+    <button role="tab" data-tab="spark" aria-selected="false">Measured · SparkEngine cluster</button>
+    <button role="tab" data-tab="parity" aria-selected="false">Cross-engine parity</button>
+  </div>
+  <div id="panel"></div>
+  <div id="tip" role="tooltip"></div>
+</div>
+<script>
+"use strict";
+const METRICS = [
+  ["committed_corruption_rate", "Corrupted committed cells", "pct"],
+  ["recall", "Detection recall", "frac"],
+  ["precision", "Detection precision", "frac"],
+  ["recovery_rate", "Recovery rate", "frac"],
+  ["reexec_fraction", "Re-executed fraction (overhead)", "frac"],
+  ["latency_avg_ms", "Mean batch latency (ms)", "ms"],
+  ["latency_p95_ms", "p95 batch latency (ms)", "ms"],
+  ["batches_to_quarantine", "Batches to quarantine", "num"],
+  ["honest_quarantines", "Honest executors quarantined", "num"],
+  ["final_sensors_correct", "Final sensors correct (of 5)", "num"],
+  ["throughput_eps", "Throughput (events/s)", "num"],
+];
+const SLOTS = ["--s1","--s2","--s3","--s4","--s5","--s6","--s7","--s8"];
+let META = null;
+const state = { tab: "sim", sim: { scenario: "vc_20", metric: "committed_corruption_rate" }, spark: { scenario: "vc_20", metric: "committed_corruption_rate" } };
+const cache = {};
+
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v);
+  }
+  for (const c of kids) n.append(c);
+  return n;
+};
+const SVGNS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs = {}) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+const css = (v) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+
+async function api(path) {
+  if (cache[path]) return cache[path];
+  const r = await fetch(path, { cache: "no-store" });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return (cache[path] = j);
+}
+
+function scale(kind, v) { return v == null ? null : (kind === "pct" ? v * 100 : v); }
+function fmt(kind, m, h) {
+  if (m == null) return "–";
+  const d = kind === "ms" || kind === "num" ? (Math.abs(m) >= 100 ? 0 : 1) : (kind === "pct" ? 2 : 3);
+  const s = (kind === "pct" ? (m * 100) : m).toFixed(d);
+  if (h == null) return s + (kind === "pct" ? "%" : "");
+  const hs = (kind === "pct" ? (h * 100) : h).toFixed(d);
+  return `${s} ± ${hs}${kind === "pct" ? "%" : ""}`;
+}
+
+/* ---------- tooltip ---------- */
+const tip = () => document.getElementById("tip");
+function showTip(evt, rows, head) {
+  const t = tip(); t.replaceChildren();
+  if (head) t.append(el("div", { class: "muted", text: head }));
+  for (const r of rows) {
+    const row = el("div", { class: "row" });
+    if (r.color) { const k = el("span", { class: "key" }); k.style.background = r.color; row.append(k); }
+    row.append(el("b", { text: r.value }), el("span", { class: "muted", text: r.label }));
+    t.append(row);
+  }
+  t.style.display = "block";
+  const x = Math.min(evt.clientX + 14, window.innerWidth - t.offsetWidth - 8);
+  const y = Math.min(evt.clientY + 14, window.innerHeight - t.offsetHeight - 8);
+  t.style.left = x + "px"; t.style.top = y + "px";
+}
+function hideTip() { tip().style.display = "none"; }
+
+/* ---------- header ---------- */
+function renderMeta() {
+  const m = document.getElementById("meta"); m.replaceChildren();
+  document.getElementById("dbpath").textContent = META.db;
+  for (const e of META.engines) {
+    const name = e.engine === "sim" ? "SimEngine runs (modeled timing)" : "SparkEngine runs (measured timing)";
+    m.append(el("div", { class: "tile" },
+      el("div", { class: "k", text: name }),
+      el("div", { class: "v", text: e.runs.toLocaleString() }),
+      el("div", { class: "k", text: `seeds ${e.seed_min}–${e.seed_max} · git ${e.commits.join(", ")}` })));
+  }
+}
+
+/* ---------- mode comparison: dot + 95% CI per mode (one series, one hue) ---------- */
+function modeChart(groups, scenario, metricKey, kind, timing) {
+  const rows = META.modes.map((mo) => {
+    const g = groups.find((x) => x.scenario === scenario && x.mode === mo.id);
+    const s = g ? g.metrics[metricKey] : null;
+    return { label: mo.label, mode: mo.id, mean: s ? s.mean : null, half: s ? s.half : null, n: g ? g.n : 0 };
+  });
+  const W = 760, rowH = 30, L = 170, R = 90, T = 8, B = 34, H = T + B + rowH * rows.length;
+  const vals = rows.flatMap((r) => r.mean == null ? [] : [scale(kind, r.mean + (r.half || 0)), scale(kind, r.mean - (r.half || 0))]);
+  const lo = Math.min(0, ...vals), hi = Math.max(1e-9, ...vals) * 1.05;
+  const x = (v) => L + (W - L - R) * (v - lo) / (hi - lo || 1);
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": `${metricKey} by defence mode, ${scenario}` });
+  const ticks = niceTicks(lo, hi, 5);
+  for (const t of ticks) {
+    svg.append(sv("line", { x1: x(t), x2: x(t), y1: T, y2: H - B, stroke: css("--grid"), "stroke-width": 1 }));
+    const tx = sv("text", { x: x(t), y: H - B + 16, "text-anchor": "middle" }); tx.textContent = tickFmt(t); svg.append(tx);
+  }
+  svg.append(sv("line", { x1: x(lo), x2: x(lo), y1: T, y2: H - B, stroke: css("--axis") }));
+  const xl = sv("text", { x: L + (W - L - R) / 2, y: H - 4, "text-anchor": "middle" });
+  xl.textContent = `${METRICS.find((m) => m[0] === metricKey)[1]}${kind === "pct" ? " (%)" : ""} · mean ± 95% CI over seeds · ${timing}`;
+  svg.append(xl);
+  const color = css("--s1");
+  rows.forEach((r, i) => {
+    const cy = T + rowH * i + rowH / 2;
+    const lab = sv("text", { x: L - 10, y: cy + 4, "text-anchor": "end", class: "lbl" }); lab.textContent = r.label; svg.append(lab);
+    if (r.mean == null) {
+      const t = sv("text", { x: L + 6, y: cy + 4 }); t.textContent = "no runs"; svg.append(t); return;
+    }
+    const m = scale(kind, r.mean);
+    if (r.half != null) {
+      const a = scale(kind, r.mean - r.half), b = scale(kind, r.mean + r.half);
+      svg.append(sv("line", { x1: x(Math.max(lo, a)), x2: x(b), y1: cy, y2: cy, stroke: color, "stroke-width": 2, "stroke-linecap": "round" }));
+    }
+    const dot = sv("circle", { cx: x(m), cy, r: 5, fill: color, stroke: css("--surface-1"), "stroke-width": 2 });
+    svg.append(dot);
+    const v = sv("text", { x: W - R + 8, y: cy + 4, class: "lbl" }); v.textContent = fmt(kind, r.mean, null); svg.append(v);
+    const hit = sv("rect", { x: 0, y: cy - rowH / 2, width: W, height: rowH, fill: "transparent", tabindex: 0 });
+    const show = (e) => { dot.setAttribute("r", 7); showTip(e, [{ color, value: fmt(kind, r.mean, r.half), label: `n = ${r.n} seeds` }], r.label); };
+    hit.addEventListener("pointermove", show);
+    hit.addEventListener("focus", (e) => { const b = hit.getBoundingClientRect(); show({ clientX: b.left + x(m) * b.width / W, clientY: b.top }); });
+    const off = () => { dot.setAttribute("r", 5); hideTip(); };
+    hit.addEventListener("pointerleave", off); hit.addEventListener("blur", off);
+    svg.append(hit);
+  });
+  return svg;
+}
+function niceTicks(lo, hi, n) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = []; for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-12; t += step) out.push(+t.toFixed(10));
+  return out;
+}
+function tickFmt(t) { return Math.abs(t) >= 1000 ? t.toLocaleString() : (+t.toPrecision(3)).toString(); }
+
+/* ---------- matrix table: scenarios x modes ---------- */
+function matrixTable(groups, metricKey, kind) {
+  const scen = [...new Set(groups.map((g) => g.scenario))].sort((a, b) => META.scenarios.indexOf(a) - META.scenarios.indexOf(b));
+  const tbl = el("table");
+  const hr = el("tr", {}, el("th", { text: "Scenario" }));
+  for (const mo of META.modes) hr.append(el("th", { text: mo.label }));
+  tbl.append(el("thead", {}, hr));
+  const tb = el("tbody");
+  for (const s of scen) {
+    const tr = el("tr", {}, el("td", { text: s }));
+    for (const mo of META.modes) {
+      const g = groups.find((x) => x.scenario === s && x.mode === mo.id);
+      const st = g ? g.metrics[metricKey] : null;
+      const td = el("td", { text: st ? fmt(kind, st.mean, st.half) : "–" });
+      if (g) td.title = `n = ${g.n}, seeds ${g.seeds[0]}–${g.seeds[g.seeds.length - 1]}, git ${g.commits.join(", ")}`;
+      tr.append(td);
+    }
+    tb.append(tr);
+  }
+  tbl.append(tb);
+  return el("div", { class: "scroll" }, tbl);
+}
+
+/* ---------- trust trajectory of one run ---------- */
+async function trustExplorer(engine, host) {
+  host.replaceChildren(el("h2", { text: "Trust trajectory of one run" }),
+    el("p", { class: "sub", text: "Per-executor trust after each batch, read from trust_history; tier actions from scheduler_events." }));
+  const f = el("div", { class: "filters" });
+  const sScen = el("select"), sMode = el("select"), sSeed = el("select");
+  f.append(el("label", {}, "Scenario", sScen), el("label", {}, "Defence mode", sMode), el("label", {}, "Seed", sSeed));
+  const body = el("div");
+  host.append(f, body);
+  const runs = (await api(`/api/runs?engine=${engine}`)).runs;
+  const trustModes = META.modes.filter((m) => runs.some((r) => r.mode === m.id && !["none", "invariants_only", "spark_speculation"].includes(m.id)));
+  const fill = (sel, items, val) => { sel.replaceChildren(...items.map(([v, t]) => { const o = el("option", { value: v, text: t }); if (v === val) o.selected = true; return o; })); };
+  const scens = [...new Set(runs.map((r) => r.scenario))].sort((a, b) => META.scenarios.indexOf(a) - META.scenarios.indexOf(b));
+  fill(sScen, scens.map((s) => [s, s]), scens.includes("vc_20") ? "vc_20" : scens[0]);
+  fill(sMode, trustModes.map((m) => [m.id, m.label]), "trust_adaptive_ema");
+  const refreshSeeds = () => {
+    const seeds = runs.filter((r) => r.scenario === sScen.value && r.mode === sMode.value).map((r) => r.seed);
+    fill(sSeed, seeds.map((s) => [String(s), String(s)]), String(seeds[0]));
+  };
+  const draw = async () => {
+    body.replaceChildren();
+    const run = runs.find((r) => r.scenario === sScen.value && r.mode === sMode.value && String(r.seed) === sSeed.value);
+    if (!run) { body.append(el("p", { class: "muted", text: "No run for this selection." })); return; }
+    const d = await api(`/api/trust?run_id=${encodeURIComponent(run.run_id)}`);
+    body.append(el("div", { class: "banner", text: `run ${run.run_id} · ${d.timing_kind} timing · git ${String(run.git_commit).slice(0, 7)}` }));
+    body.append(trustChart(d));
+    const ev = d.events.filter((e) => e.action !== "PROBE");
+    if (ev.length) {
+      const t = el("table"); t.append(el("thead", {}, el("tr", {}, ...["Batch", "Executor", "Action", "Reason"].map((h) => el("th", { text: h })))));
+      const tb = el("tbody");
+      for (const e of ev.slice(0, 40)) tb.append(el("tr", {}, el("td", { text: String(e.batch_id) }), el("td", { text: e.executor_id }), el("td", { text: e.action }), el("td", { text: e.reason || "" })));
+      t.append(tb);
+      body.append(el("h2", { text: `Tier actions (${ev.length}${ev.length > 40 ? ", first 40 shown" : ""})`, style: "margin-top:14px" }), el("div", { class: "scroll" }, t));
+    } else body.append(el("p", { class: "muted", text: "No tier actions in this run." }));
+  };
+  sScen.onchange = () => { refreshSeeds(); draw(); };
+  sMode.onchange = () => { refreshSeeds(); draw(); };
+  sSeed.onchange = draw;
+  refreshSeeds(); draw();
+}
+
+function trustChart(d) {
+  const ids = Object.keys(d.series).sort((a, b) => +a.split("-")[1] - +b.split("-")[1]);
+  const colors = Object.fromEntries(ids.map((id, i) => [id, css(SLOTS[i % SLOTS.length])]));
+  const wrap = el("div");
+  const leg = el("div", { class: "legend" });
+  for (const id of ids) {
+    const i = el("i"); i.style.background = colors[id];
+    leg.append(el("span", {}, i, document.createTextNode(id + (d.byzantine.includes(id) ? " (Byzantine)" : ""))));
+  }
+  wrap.append(leg);
+  const W = 760, H = 280, L = 44, R = 16, T = 10, B = 34;
+  const nb = Math.max(...ids.map((id) => d.series[id].batch.at(-1))) + 1;
+  const x = (b) => L + (W - L - R) * b / Math.max(1, nb - 1);
+  const y = (v) => T + (H - T - B) * (1 - v);
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "Trust per executor by batch" });
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    svg.append(sv("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), stroke: css("--grid") }));
+    const tx = sv("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }); tx.textContent = t.toFixed(2); svg.append(tx);
+  }
+  for (const b of niceTicks(0, nb - 1, 8)) { const tx = sv("text", { x: x(b), y: H - B + 16, "text-anchor": "middle" }); tx.textContent = b; svg.append(tx); }
+  const xl = sv("text", { x: L + (W - L - R) / 2, y: H - 3, "text-anchor": "middle" }); xl.textContent = "Batch"; svg.append(xl);
+  for (const id of ids) {
+    const s = d.series[id];
+    const pts = s.batch.map((b, i) => s.trust[i] == null ? null : `${x(b).toFixed(1)},${y(s.trust[i]).toFixed(1)}`).filter(Boolean);
+    svg.append(sv("polyline", { points: pts.join(" "), fill: "none", stroke: colors[id], "stroke-width": 2, "stroke-linejoin": "round" }));
+  }
+  const cross = sv("line", { y1: T, y2: H - B, stroke: css("--axis"), visibility: "hidden" });
+  svg.append(cross);
+  const hit = sv("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" });
+  hit.addEventListener("pointermove", (e) => {
+    const bb = svg.getBoundingClientRect();
+    const px = (e.clientX - bb.left) * W / bb.width;
+    const b = Math.max(0, Math.min(nb - 1, Math.round((px - L) / (W - L - R) * (nb - 1))));
+    cross.setAttribute("x1", x(b)); cross.setAttribute("x2", x(b)); cross.setAttribute("visibility", "visible");
+    const rows = ids.map((id) => { const s = d.series[id]; const i = s.batch.indexOf(b);
+      return { color: colors[id], value: i < 0 || s.trust[i] == null ? "–" : s.trust[i].toFixed(3), label: `${id} · ${i < 0 ? "" : s.tier[i]}` }; });
+    showTip(e, rows, `Batch ${b}`);
+  });
+  hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+  svg.append(hit);
+  wrap.append(svg);
+  wrap.append(el("p", { class: "muted", text: "Executors with equal trust draw on top of each other; hover the chart to read every executor at a batch." }));
+  return wrap;
+}
+
+/* ---------- engine tab ---------- */
+async function renderEngine(engine) {
+  const p = document.getElementById("panel"); p.replaceChildren();
+  const timing = engine === "sim" ? "modeled" : "measured";
+  const st = state[engine];
+  const data = await api(`/api/summary?engine=${engine}`);
+  if (!data.groups.length) { p.append(el("div", { class: "card" }, el("p", { class: "muted", text: `No completed ${engine} runs in the database yet.` }))); return; }
+  const card = el("div", { class: "card" });
+  card.append(el("h2", { text: engine === "sim" ? "Defence modes compared (SimEngine, modeled clock)" : "Defence modes compared (Spark 3.5.0 cluster, measured clock)" }));
+  card.append(el("div", { class: "banner", text: engine === "sim"
+    ? "Timing on this tab is modeled by SimEngine's virtual clock. It is not a measurement and is never compared with cluster latency."
+    : "Timing on this tab is measured on the 6-worker Docker Spark cluster (driver-observed task and batch durations)." }));
+  const scens = [...new Set(data.groups.map((g) => g.scenario))].sort((a, b) => META.scenarios.indexOf(a) - META.scenarios.indexOf(b));
+  if (!scens.includes(st.scenario)) st.scenario = scens[0];
+  const sScen = el("select"), sMet = el("select");
+  for (const s of scens) { const o = el("option", { value: s, text: s }); if (s === st.scenario) o.selected = true; sScen.append(o); }
+  for (const [k, t] of METRICS) { const o = el("option", { value: k, text: t }); if (k === st.metric) o.selected = true; sMet.append(o); }
+  card.append(el("div", { class: "filters" }, el("label", {}, "Scenario", sScen), el("label", {}, "Metric", sMet)));
+  const chartHost = el("div"), tableHost = el("div");
+  card.append(chartHost);
+  const card2 = el("div", { class: "card" }, el("h2", { text: "Table view: every scenario × mode" }),
+    el("p", { class: "sub", text: "Mean ± 95% CI (Student t) over seeds for the selected metric. Hover a cell for n, seeds and git commit." }), tableHost);
+  const draw = () => {
+    const kind = METRICS.find((m) => m[0] === st.metric)[2];
+    chartHost.replaceChildren(modeChart(data.groups, st.scenario, st.metric, kind, timing));
+    tableHost.replaceChildren(matrixTable(data.groups, st.metric, kind));
+  };
+  sScen.onchange = () => { st.scenario = sScen.value; draw(); };
+  sMet.onchange = () => { st.metric = sMet.value; draw(); };
+  draw();
+  const card3 = el("div", { class: "card" });
+  p.append(card, card2, card3);
+  trustExplorer(engine, card3).catch((e) => card3.append(el("p", { class: "err", text: e.message })));
+}
+
+/* ---------- parity tab ---------- */
+async function renderParity() {
+  const p = document.getElementById("panel"); p.replaceChildren();
+  const d = await api("/api/parity");
+  const card = el("div", { class: "card" });
+  card.append(el("h2", { text: "SimEngine vs SparkEngine, decision for decision" }));
+  card.append(el("p", { class: "sub", text: "Each cluster run is compared with the SimEngine run of the same scenario, mode and seed: placement, tamper labels, verification, trust, tiers, PI controller, committed outputs and oracle evaluation. Latency-derived events are listed separately because they depend on the clock." }));
+  if (!d.rows.length) { card.append(el("p", { class: "muted", text: "No matching run pairs yet." })); p.append(card); return; }
+  const same = d.rows.filter((r) => r.identical).length;
+  card.append(el("div", { class: "meta" },
+    el("div", { class: "tile" }, el("div", { class: "k", text: "Decision-identical run pairs" }), el("div", { class: "v", text: `${same} / ${d.rows.length}` }))));
+  const t = el("table");
+  t.append(el("thead", {}, el("tr", {}, ...["Scenario", "Mode", "Seed", "Integrity decisions", "Corrupted cells sim / spark", "Re-exec sim / spark", "LATE events sim / spark", "Measured mean latency (ms)"].map((h) => el("th", { text: h })))));
+  const tb = el("tbody");
+  for (const r of d.rows) {
+    const status = el("td", { class: r.identical ? "ok" : "no", text: r.identical ? "✓ identical" : `✗ diverge @ batch ${r.first_divergent_batch}` });
+    tb.append(el("tr", {}, el("td", { text: r.scenario }), el("td", { text: r.mode }), el("td", { text: String(r.seed) }), status,
+      el("td", { text: `${fmt("pct", r.corrupt_sim)} / ${fmt("pct", r.corrupt_spark)}` }),
+      el("td", { text: `${fmt("frac", r.reexec_sim)} / ${fmt("frac", r.reexec_spark)}` }),
+      el("td", { text: `${r.late_sim} / ${r.late_spark}` }),
+      el("td", { text: fmt("ms", r.latency_measured) })));
+  }
+  t.append(tb);
+  card.append(el("div", { class: "scroll" }, t));
+  p.append(card);
+}
+
+/* ---------- shell ---------- */
+function render() {
+  const run = state.tab === "parity" ? renderParity() : renderEngine(state.tab);
+  run.catch((e) => document.getElementById("panel").replaceChildren(el("div", { class: "card" }, el("p", { class: "err", text: "Error: " + e.message }))));
+}
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  state.tab = b.dataset.tab; render();
+}));
+const themes = ["auto", "light", "dark"];
+document.getElementById("theme").addEventListener("click", (e) => {
+  const cur = document.documentElement.dataset.theme || "auto";
+  const next = themes[(themes.indexOf(cur) + 1) % 3];
+  if (next === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
+  e.target.textContent = "Theme: " + next; render();
+});
+const initial = location.hash.slice(1);  // #sim, #spark or #parity opens that tab
+if (["sim", "spark", "parity"].includes(initial)) {
+  state.tab = initial;
+  document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.tab === initial)));
+}
+api("/api/meta").then((m) => { META = m; renderMeta(); render(); })
+  .catch((e) => document.getElementById("panel").append(el("p", { class: "err", text: "Cannot reach the API: " + e.message })));
+</script>
+</body>
+</html>

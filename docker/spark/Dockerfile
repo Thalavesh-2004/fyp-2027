@@ -18,10 +18,10 @@ ENV PATH=$JAVA_HOME/bin:$SPARK_HOME/bin:$SPARK_HOME/sbin:$PATH \
 COPY docker/spark/fetch_jars.py /tmp/fetch_jars.py
 RUN python /tmp/fetch_jars.py /opt/spark/jars && rm /tmp/fetch_jars.py
 
-# Executor/driver runtime deps only. PySpark itself comes from $SPARK_HOME/python
+# Executor/driver runtime deps only (+ pytest for the in-cluster tests). PySpark itself comes from $SPARK_HOME/python
 # (the same 3.5.0 build as the JVM), not from pip.
 RUN pip install --no-cache-dir --retries 10 --timeout 60 \
-        pyyaml==6.0.1 kafka-python==2.2.15 "requests>=2.31"
+        pyyaml==6.0.1 kafka-python==2.2.15 "requests>=2.31" pytest==8.0.2
 
 COPY docker/spark/spark-defaults.conf /opt/spark/conf/spark-defaults.conf
 WORKDIR /opt/spark-app

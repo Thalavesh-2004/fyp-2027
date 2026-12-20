@@ -66,8 +66,9 @@ class BatchOutcome:
 
 
 class DefensePipeline:
-    def __init__(self, cfg: Config, backend: ExecutionBackend, run_id: str):
+    def __init__(self, cfg: Config, backend: ExecutionBackend, run_id: str, enforcer=None):
         self.cfg = cfg
+        self.enforcer = enforcer
         self.d = cfg.defense
         self.spec = mode_spec(cfg.defense)
         self.backend = backend
@@ -266,10 +267,17 @@ class DefensePipeline:
                         self.trust.observe(e, ok)
             for e, ok in sorted(canary_results.items()):
                 self.trust.observe(e, ok)
+            evicted: List[str] = []
             for e in self.executors:
                 for action, reason in self.policy.update(e, self.trust.trust(e), canary_results.get(e)):
                     rows["scheduler_events"].append({"run_id": self.run_id, "batch_id": batch_id,
                                                      "executor_id": e, "action": action, "reason": reason})
+                    if action == "EVICT":
+                        evicted.append(e)
+            if evicted and self.enforcer is not None:
+                enforcement = self.enforcer.evict(batch_id, evicted)
+                if enforcement:
+                    rows["enforcement_events"] = enforcement
 
         records = sum(o.input_count for o in primaries)
         reexec = (sum(o.input_count for o in verifier_outputs) + sum(o.input_count for o in driver_outputs)

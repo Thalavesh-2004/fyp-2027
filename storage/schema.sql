@@ -206,3 +206,56 @@ CREATE TABLE IF NOT EXISTS run_summary (
     throughput_eps            REAL,
     metrics_json              TEXT NOT NULL
 );
+
+-- ---------------------------------------------------------------- SparkEngine audit (Stage 2)
+-- One row per Spark task *attempt* that the control plane dispatched: where it was routed,
+-- where the driver's status store says it ran, and whether the two agree.
+CREATE TABLE IF NOT EXISTS spark_tasks (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id             TEXT NOT NULL,
+    batch_id           INTEGER NOT NULL,
+    phase              TEXT NOT NULL,           -- primary | verify | canary | warmup
+    partition_id       INTEGER NOT NULL,
+    role               TEXT NOT NULL,
+    replica            INTEGER,
+    requested_executor TEXT,                    -- routed to (logical id)
+    executor_id        TEXT,                    -- ran on, from REST host (logical id)
+    spark_executor_id  TEXT,                    -- ephemeral Spark id
+    rest_host          TEXT,
+    self_host          TEXT,                    -- what the task reported (cross-check only)
+    stage_id           INTEGER,
+    task_id            INTEGER,
+    attempt            INTEGER,
+    speculative        INTEGER,
+    status             TEXT,
+    winner             INTEGER,                 -- the attempt whose result Spark returned
+    duration_ms        REAL,                    -- driver-observed (REST), used by drift detection
+    self_ms            REAL,                    -- executor-reported read+compute time (diagnostic only)
+    placement_honored  INTEGER,
+    identity_match     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_spark_tasks_run ON spark_tasks (run_id, batch_id);
+
+-- Wall-clock of each foreachBatch call and the offsets Spark planned for it.
+CREATE TABLE IF NOT EXISTS spark_batches (
+    run_id       TEXT NOT NULL,
+    batch_id     INTEGER NOT NULL,
+    wall_ms      REAL,
+    offsets_json TEXT,
+    offsets_ok   INTEGER,                       -- planned offsets == batch_slices(workload, batch)
+    PRIMARY KEY (run_id, batch_id)
+);
+
+-- Cluster-level enforcement actions (EVICT -> killExecutor; operator readmission).
+CREATE TABLE IF NOT EXISTS enforcement_events (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id             TEXT NOT NULL,
+    batch_id           INTEGER NOT NULL,
+    executor_id        TEXT NOT NULL,
+    host               TEXT,
+    action             TEXT NOT NULL,           -- KILL_EXECUTOR | REQUEST_TOTAL_EXECUTORS
+    spark_executor_ids TEXT,
+    returned           INTEGER,
+    effective          INTEGER,
+    detail             TEXT
+);

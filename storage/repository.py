@@ -14,7 +14,7 @@ SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 RUN_TABLES = ("batches", "tasks", "verification_votes", "verification_events", "trust_history",
               "scheduler_events", "pi_controller_log", "committed_outputs", "oracle_eval",
-              "run_summary", "experiments")
+              "spark_tasks", "spark_batches", "enforcement_events", "run_summary", "experiments")
 
 
 class Repository:

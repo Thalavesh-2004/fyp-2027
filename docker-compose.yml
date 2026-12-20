@@ -11,13 +11,16 @@ x-spark: &spark
     dockerfile: docker/spark/Dockerfile
   networks: [spark-net]
 
+x-worker-env: &worker-env
+  SPARK_WORKER_CORES: ${WORKER_CORES:-1}
+  SPARK_WORKER_MEMORY: ${WORKER_MEMORY:-1g}
+  SPARK_DAEMON_MEMORY: 192m
+
 x-worker: &worker
   <<: *spark
   depends_on: [spark-master]
-  environment:
-    SPARK_WORKER_CORES: ${WORKER_CORES:-1}
-    SPARK_WORKER_MEMORY: ${WORKER_MEMORY:-1g}
-    SPARK_DAEMON_MEMORY: 192m
+  # The worker (and so its executors) registers under its container hostname spark-worker-k
+  # (SPARK_LOCAL_HOSTNAME, set per service below), so identity never depends on 172.18.x.y IPs.
   command: ["spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
 
 services:
@@ -67,16 +70,41 @@ services:
     environment:
       FYP_DB_PATH: /opt/spark-app/output/experiments.db
       FYP_OUTPUT_DIR: /opt/spark-app/output
+      SPARK_LOCAL_HOSTNAME: spark-driver
     command: ["sleep", "infinity"]
     ports:
       - "4040:4040"
 
-  spark-worker-1: {<<: *worker, container_name: spark-worker-1, hostname: spark-worker-1}
-  spark-worker-2: {<<: *worker, container_name: spark-worker-2, hostname: spark-worker-2}
-  spark-worker-3: {<<: *worker, container_name: spark-worker-3, hostname: spark-worker-3}
-  spark-worker-4: {<<: *worker, container_name: spark-worker-4, hostname: spark-worker-4}
-  spark-worker-5: {<<: *worker, container_name: spark-worker-5, hostname: spark-worker-5}
-  spark-worker-6: {<<: *worker, container_name: spark-worker-6, hostname: spark-worker-6}
+  spark-worker-1:
+    <<: *worker
+    container_name: spark-worker-1
+    hostname: spark-worker-1
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-1}
+  spark-worker-2:
+    <<: *worker
+    container_name: spark-worker-2
+    hostname: spark-worker-2
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-2}
+  spark-worker-3:
+    <<: *worker
+    container_name: spark-worker-3
+    hostname: spark-worker-3
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-3}
+  spark-worker-4:
+    <<: *worker
+    container_name: spark-worker-4
+    hostname: spark-worker-4
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-4}
+  spark-worker-5:
+    <<: *worker
+    container_name: spark-worker-5
+    hostname: spark-worker-5
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-5}
+  spark-worker-6:
+    <<: *worker
+    container_name: spark-worker-6
+    hostname: spark-worker-6
+    environment: {<<: *worker-env, SPARK_LOCAL_HOSTNAME: spark-worker-6}
 
 networks:
   spark-net:

@@ -15,7 +15,8 @@
   SUSPECT (probation: every output verified) whatever the trust value.
 * **EVICT** (optional, ``evict_after``): after that many consecutive batches in
   quarantine the executor is removed permanently. SimEngine does this
-  logically; SparkEngine will use ``killExecutors`` if the Stage-2 spike passes.
+  logically; SparkEngine calls ``killExecutor`` on the evicted worker host
+  (``scheduler.enforcement.SparkEnforcer``).
 """
 from __future__ import annotations
 

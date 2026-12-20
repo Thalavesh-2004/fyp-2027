@@ -5,6 +5,7 @@ Examples (from the repo root)::
     .\\venv\\Scripts\\python.exe -m experiments.run_experiment --config experiments/scenarios/vc_20.yaml
     .\\venv\\Scripts\\python.exe -m experiments.run_experiment --all --seeds 42-51
     .\\venv\\Scripts\\python.exe -m experiments.run_experiment --config experiments/scenarios/wa_20.yaml --mode none
+    docker exec spark-driver python -m experiments.run_experiment --config experiments/scenarios/vc_20.yaml --engine spark
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ def build_engine(cfg):
     if cfg.experiment.engine == "sim":
         from engine.sim_engine import SimEngine
         return SimEngine(cfg)
-    raise NotImplementedError("SparkEngine lands in Stage 2")
+    from engine.spark_engine import SparkEngine  # needs PySpark: run inside the spark-driver container
+    return SparkEngine(cfg)
 
 
 def fmt(value) -> str:
@@ -55,6 +57,7 @@ def main(argv=None) -> int:
     src.add_argument("--all", action="store_true", help="every scenario in experiments/scenarios")
     parser.add_argument("--seeds", default=None, help="e.g. 42 or 42-51 or 42,43")
     parser.add_argument("--mode", default=None, help="override defense.mode")
+    parser.add_argument("--engine", choices=("sim", "spark"), default=None, help="override experiment.engine")
     parser.add_argument("--repetition", type=int, default=None)
     parser.add_argument("--db", default=None, help="SQLite path (default output/experiments.db)")
     args = parser.parse_args(argv)
@@ -71,6 +74,8 @@ def main(argv=None) -> int:
             overrides: Dict[str, Dict] = {}
             if seed is not None:
                 overrides.setdefault("experiment", {})["seed"] = seed
+            if args.engine:
+                overrides.setdefault("experiment", {})["engine"] = args.engine
             if args.repetition is not None:
                 overrides.setdefault("experiment", {})["repetition"] = args.repetition
             if args.mode:

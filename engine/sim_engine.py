@@ -5,170 +5,51 @@
 
 * Input comes from an ``EventLog`` with Kafka semantics (partition / offset
   slices). Batches are identical to Spark's Kafka source with
-  ``maxOffsetsPerTrigger = events_per_batch`` on a pre-loaded topic.
+  ``maxOffsetsPerTrigger = events_per_batch`` on a pre-loaded topic (checked on
+  the real cluster in Stage 2).
 * Tasks run the same ``engine.task_fn.execute_task`` as Spark executors.
 * Latency comes from a deterministic cost model (``engine.sim_backend``), not
   wall clock. Measured latency comes only from SparkEngine.
 * Every defence mode, ``none`` included, runs through the shared control plane
   (``verification.precommit.DefensePipeline``) that SparkEngine also uses.
 
-The engine adds only what the control plane must never see: the ground-truth
-oracle labels (``tasks.tampered``, ``oracle_eval``) used for evaluation.
+Run bookkeeping (oracle labels, sink, evaluation) is shared with SparkEngine in
+``engine.base_engine``.
 """
 from __future__ import annotations
 
-import json
 import logging
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
 
-import yaml
-
-from attacks.model import AttackModel
 from core.config import Config
-from core.partials import Partials, SensorPartial, merge_partials
-from core.provenance import git_commit, utc_now
+from engine.base_engine import BaseEngine, RunResult
 from engine.sim_backend import SimBackend
-from engine.sink import IdempotentSink
-from engine.task_fn import TaskOutput
-from ground_truth import oracle
-from producer.event_log import EventLog, batch_slices
-from producer.generator import generate_events
+from producer.event_log import batch_slices
+from scheduler.enforcement import SimRouter
 from storage.repository import Repository
-from verification.canonicalizer import output_hash
-from verification.modes import mode_spec
-from verification.precommit import BatchOutcome, DefensePipeline
+from verification.precommit import DefensePipeline
 
 log = logging.getLogger(__name__)
 
-
-@dataclass
-class RunResult:
-    run_id: str
-    summary: Dict
-    output_dir: Path
+__all__ = ["SimEngine", "RunResult"]
 
 
-class SimEngine:
+class SimEngine(BaseEngine):
+    engine_name = "sim"
     timing_kind = "modeled"
 
     def __init__(self, cfg: Config, repo: Optional[Repository] = None):
-        if cfg.experiment.engine != "sim":
-            raise ValueError("SimEngine requires experiment.engine == 'sim'")
-        self.cfg = cfg
-        self.spec = mode_spec(cfg.defense)
-        self.repo = repo or Repository(cfg.storage.resolved_db_path())
-        self.executors: List[str] = list(cfg.cluster.executors)
-        self.attack = AttackModel(cfg.attack, cfg.workload, cfg.seed)
-        self.log = EventLog(generate_events(cfg.workload, cfg.seed), cfg.workload.partitions)
+        super().__init__(cfg, repo)
         self.backend = SimBackend(cfg, self.log, self.attack)
-        self.run_id = cfg.run_id
-        self.pipeline = DefensePipeline(cfg, self.backend, self.run_id)
-        self.output_dir = Path(cfg.storage.resolved_output_dir()) / self.run_id
-        self._expected_cache: Dict[Tuple[int, int, int], Dict] = {}
+        self.pipeline = DefensePipeline(cfg, self.backend, self.run_id, enforcer=SimRouter())
 
-    # ------------------------------------------------------------------
     def run(self) -> RunResult:
-        cfg = self.cfg
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        (self.output_dir / "config.yaml").write_text(yaml.safe_dump(cfg.to_dict(), sort_keys=False),
-                                                     encoding="utf-8")
-        a = cfg.attack
-        self.repo.begin_run({
-            "run_id": self.run_id, "experiment_id": cfg.experiment.id, "name": cfg.experiment.name,
-            "engine": "sim", "defense_mode": cfg.defense.mode, "trust_model": self.spec.trust_model,
-            "seed": cfg.seed, "repetition": cfg.experiment.repetition, "git_commit": git_commit(),
-            "config_hash": cfg.config_hash(), "config_json": json.dumps(cfg.to_dict(), sort_keys=True),
-            "n_executors": len(self.executors), "n_partitions": cfg.workload.partitions,
-            "total_events": cfg.workload.total_events, "events_per_batch": cfg.workload.events_per_batch,
-            "num_batches": cfg.num_batches, "attack_type": self.attack.type, "attack_variant": a.variant,
-            "attack_intensity": a.intensity, "byzantine_executors": sorted(a.byzantine_executors),
-            "coordination": a.coordination, "schedule_type": a.schedule.type,
-            "timing_kind": self.timing_kind, "started_at": utc_now(), "completed_at": None,
-            "status": "running",
-        })
-        sink = IdempotentSink(self.output_dir / "sink.jsonl")
-        rows: Dict[str, List[Dict]] = {t: [] for t in (
-            "batches", "tasks", "committed_outputs", "oracle_eval", "verification_events", "verification_votes",
-            "trust_history", "scheduler_events", "pi_controller_log")}
+        sink, rows = self._begin()
         try:
-            for batch_id in range(cfg.num_batches):
-                outcome = self.pipeline.process_batch(batch_id, batch_slices(cfg.workload, batch_id))
+            for batch_id in range(self.cfg.num_batches):
+                outcome = self.pipeline.process_batch(batch_id, batch_slices(self.cfg.workload, batch_id))
                 self._record(outcome, sink, rows)
-            rows["oracle_eval"].extend(self._final_eval(rows["committed_outputs"]))
-            self.repo.insert_many(rows)
-            self.repo.finish_run(self.run_id, utc_now(), "completed")
+            return self._finish(rows)
         except Exception:
-            self.repo.finish_run(self.run_id, utc_now(), "failed")
+            self._fail()
             raise
-
-        from analysis.metrics import summarize_run  # local import: analysis depends on storage only
-        summary = summarize_run(self.repo, self.run_id)
-        (self.output_dir / "metrics.json").write_text(json.dumps(summary, indent=2, sort_keys=True),
-                                                      encoding="utf-8")
-        return RunResult(self.run_id, summary, self.output_dir)
-
-    # ------------------------------------------------------------------ evaluation-side bookkeeping
-    def _expected(self, batch_id: int, o: TaskOutput) -> Dict:
-        key = (o.spec.slice.partition, o.spec.slice.offset_start, o.spec.slice.offset_end)
-        if key not in self._expected_cache:
-            self._expected_cache[key] = oracle.expected_stats(self.log.read(o.spec.slice))
-        return self._expected_cache[key]
-
-    def _task_row(self, batch_id: int, o: TaskOutput) -> Dict:
-        actual = {k: v.to_dict() for k, v in o.partials.items()}
-        return {
-            "run_id": self.run_id, "batch_id": batch_id, "partition_id": o.spec.slice.partition,
-            "role": o.spec.role, "replica": o.spec.replica, "executor_id": o.executor_id, "host": None,
-            "offset_start": o.spec.slice.offset_start, "offset_end": o.spec.slice.offset_end,
-            "input_count": o.input_count, "processed_count": o.processed_count,
-            "duration_ms": o.duration_ms, "output_hash": output_hash(batch_id, o.spec.slice, o.partials),
-            "attack_active": o.attack_active, "attack_type": o.attack_type,
-            "records_modified": o.records_modified, "records_dropped": o.records_dropped,
-            "partials_forged": o.partials_forged, "injected_delay_ms": o.injected_delay_ms,
-            "tampered": not oracle.is_correct(actual, self._expected(batch_id, o)),
-            "delayed": o.injected_delay_ms > 0,
-        }
-
-    def _record(self, out: BatchOutcome, sink: IdempotentSink, rows: Dict[str, List[Dict]]) -> None:
-        b = out.batch_id
-        rows["batches"].append({
-            "run_id": self.run_id, "batch_id": b, "n_events": out.records, "latency_ms": out.latency_ms,
-            "compute_ms": out.compute_ms, "verify_ms": out.verify_ms, "commit_ms": out.commit_ms,
-            "tasks_primary": len(out.primaries),
-            "tasks_verify": len(out.verifier_outputs) + len(out.driver_outputs) + len(out.canary_outputs),
-            "records_reexecuted": out.records_reexecuted,
-        })
-        for group in (out.primaries, out.speculative, out.verifier_outputs, out.canary_outputs, out.driver_outputs):
-            rows["tasks"].extend(self._task_row(b, o) for o in group)
-        for table, extra in out.rows.items():
-            rows[table].extend(extra)
-        rows["committed_outputs"].extend(
-            sink.commit(self.run_id, b, out.committed, out.verified_by_sensor, out.recovered_by_sensor))
-        records = [r for s in batch_slices(self.cfg.workload, b) for r in self.log.read(s)]
-        rows["oracle_eval"].extend(self._eval_rows(b, out.committed, oracle.expected_stats(records)))
-
-    def _final_eval(self, committed_rows: List[Dict]) -> List[Dict]:
-        """Run-level correctness per sensor (stored as ``oracle_eval.batch_id = -1``)."""
-        committed = merge_partials(
-            {r["sensor_id"]: SensorPartial(**{k: r[k] for k in SensorPartial.__dataclass_fields__})}
-            for r in committed_rows)
-        records = [r for b in range(self.cfg.num_batches)
-                   for s in batch_slices(self.cfg.workload, b) for r in self.log.read(s)]
-        return self._eval_rows(-1, committed, oracle.expected_stats(records))
-
-    def _eval_rows(self, batch_id: int, committed: Partials, expected: Dict) -> List[Dict]:
-        committed_dicts = {k: v.to_dict() for k, v in committed.items()}
-        out = []
-        for sensor_id in sorted(set(expected) | set(committed_dicts)):
-            exp = expected.get(sensor_id)
-            act = committed_dicts.get(sensor_id)
-            bad = oracle.diff({sensor_id: act} if act else {}, {sensor_id: exp} if exp else {})
-            out.append({
-                "run_id": self.run_id, "batch_id": batch_id, "sensor_id": sensor_id,
-                "correct": not bad, "bad_fields": ",".join(f for _, f in bad) or None,
-                "expected_avg_temp": round(exp["t_sum"] / exp["count"] / 100, 2) if exp else None,
-                "committed_avg_temp": committed[sensor_id].avg_temperature if act else None,
-            })
-        return out

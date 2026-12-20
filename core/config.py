@@ -135,7 +135,7 @@ class DefenseSection:
     pi_u_max: float = 4.0
     # --- timeliness D_e (separate from integrity trust) ---
     latency_z: float = 3.5
-    latency_min_excess_ms: float = 50.0
+    latency_min_excess_ms: float = 150.0  # > 2x the largest clean-cluster excess measured (70 ms, Stage 2)
     timeliness_beta: float = 0.30
     timeliness_demote: float = 0.25     # one LATE (beta=0.3) demotes; decays back within a few idle batches
     # --- priority score S_e (Algorithm 5) ---
@@ -161,6 +161,29 @@ class SimTimingSection:
 
 
 @dataclass
+class SparkSection:
+    """SparkEngine runtime settings (SimEngine ignores this section).
+
+    Executor identity is the worker *host*: logical executor ``exec-k`` is the
+    single executor on worker ``spark-worker-k`` (6 workers x 1 core). Spark
+    executor IDs are ephemeral (they change when capacity is restored), so
+    trust is never keyed on them.
+    """
+    bootstrap: str = "kafka:9092"
+    topic_prefix: str = "fyp"
+    ui_url: str = "http://localhost:4040"
+    host_map: Dict[str, str] = field(default_factory=dict)  # empty: exec-k -> spark-worker-k
+    locality_wait_s: float = 3.0        # routed tasks wait this long for their preferred host
+    executor_memory: str = "512m"
+    startup_timeout_s: float = 120.0
+    kafka_timeout_ms: int = 10_000
+    rest_timeout_s: float = 20.0
+
+    def hosts(self, executors: List[str]) -> Dict[str, str]:
+        return {e: self.host_map.get(e) or e.replace("exec-", "spark-worker-", 1) for e in executors}
+
+
+@dataclass
 class StorageSection:
     db_path: str = ""
     output_dir: str = ""
@@ -180,6 +203,7 @@ class Config:
     attack: AttackSection = field(default_factory=AttackSection)
     defense: DefenseSection = field(default_factory=DefenseSection)
     sim_timing: SimTimingSection = field(default_factory=SimTimingSection)
+    spark: SparkSection = field(default_factory=SparkSection)
     storage: StorageSection = field(default_factory=StorageSection)
 
     # ------------------------------------------------------------------
@@ -203,6 +227,8 @@ class Config:
     def config_hash(self) -> str:
         payload = self.to_dict()
         payload.pop("storage", None)  # where results go does not change the experiment
+        # each engine's runtime section is irrelevant to the other engine
+        payload.pop("spark" if self.experiment.engine == "sim" else "sim_timing", None)
         blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -215,6 +241,7 @@ _NESTED = {
     "attack": AttackSection,
     "defense": DefenseSection,
     "sim_timing": SimTimingSection,
+    "spark": SparkSection,
     "storage": StorageSection,
     "schedule": ScheduleSection,
 }
@@ -296,6 +323,15 @@ def validate(cfg: Config) -> Config:
     _check(0.0 < d.pi_u_min <= 1.0 <= d.pi_u_max, "need 0 < pi_u_min <= 1 <= pi_u_max")
     _check(d.spec_multiplier > 1.0, "spec_multiplier must be > 1")
     _check(d.fairness_window >= 1, "fairness_window must be >= 1")
+    sp = cfg.spark
+    _check(isinstance(sp.host_map, dict), "spark.host_map must be a mapping")
+    unknown_hosts = sorted(set(sp.host_map) - set(c.executors))
+    _check(not unknown_hosts, f"spark.host_map keys not in cluster.executors: {unknown_hosts}")
+    hosts = list(sp.hosts(c.executors).values())
+    _check(len(set(hosts)) == len(hosts), "spark: two logical executors map to the same host")
+    _check(sp.locality_wait_s >= 0, "spark.locality_wait_s must be >= 0")
+    _check(sp.kafka_timeout_ms > 0 and sp.rest_timeout_s > 0 and sp.startup_timeout_s > 0,
+           "spark timeouts must be > 0")
     return cfg
 
 

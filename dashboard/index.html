@@ -408,6 +408,11 @@ document.getElementById("theme").addEventListener("click", (e) => {
   if (next === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
   e.target.textContent = "Theme: " + next; render();
 });
+const initial = location.hash.slice(1);  // #sim, #spark or #parity opens that tab
+if (["sim", "spark", "parity"].includes(initial)) {
+  state.tab = initial;
+  document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.tab === initial)));
+}
 api("/api/meta").then((m) => { META = m; renderMeta(); render(); })
   .catch((e) => document.getElementById("panel").append(el("p", { class: "err", text: "Cannot reach the API: " + e.message })));
 </script>

@@ -88,3 +88,12 @@ def test_stage3_summary_separates_engines(db):
     assert "## Run inventory" in text and "| sim | modeled |" in text
     assert "SimEngine (modeled timing): defence modes on VC 20%" in text
     assert "measured" not in text  # no cluster runs in this DB -> no measured section
+
+
+def test_latex_numbers_macros(db):
+    from analysis.latex_numbers import build
+    text = build(db)
+    assert "\\providecommand{\\res}[4]" in text
+    assert "res@sim@vc_20@trust_adaptive_ema@committed_corruption_rate@ci" in text
+    assert "stat@simRuns\\endcsname{4}" in text
+    assert "res@spark@" not in text  # no cluster runs -> no measured macros

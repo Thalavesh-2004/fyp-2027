@@ -135,8 +135,12 @@ class BaseEngine:
             "tasks_verify": len(out.verifier_outputs) + len(out.driver_outputs) + len(out.canary_outputs),
             "records_reexecuted": out.records_reexecuted,
         })
+        written = set()  # a winning speculative copy is both a primary output and a speculative attempt
         for group in (out.primaries, out.speculative, out.verifier_outputs, out.canary_outputs, out.driver_outputs):
-            rows["tasks"].extend(self._task_row(b, o) for o in group)
+            for o in group:
+                if id(o) not in written:
+                    written.add(id(o))
+                    rows["tasks"].append(self._task_row(b, o))
         for table, extra in out.rows.items():
             rows.setdefault(table, []).extend(extra)
         rows["committed_outputs"].extend(committed)

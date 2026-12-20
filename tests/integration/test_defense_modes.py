@@ -210,3 +210,17 @@ def test_full_scale_run_under_10_seconds(mode):
     elapsed = time.perf_counter() - t0
     assert s["tasks_primary"] == 1200
     assert elapsed < 10.0, f"{mode} took {elapsed:.2f}s"
+
+
+def test_winning_speculative_copy_is_recorded_once(small_workload_dict):
+    from core.config import from_dict
+
+    d = {**small_workload_dict, "attack": {"enabled": True, "type": "DELAY", "byzantine_executors": ["exec-3"],
+                                           "task_probability": 1.0, "delay_ms": 500},
+         "defense": {"mode": "spark_speculation"}}
+    eng = SimEngine(from_dict(d))
+    eng.run()
+    dup = eng.repo.query("SELECT batch_id, partition_id, role, replica, executor_id, COUNT(*) c FROM tasks "
+                         "GROUP BY batch_id, partition_id, role, replica, executor_id HAVING c > 1")
+    assert not dup
+    assert eng.repo.query("SELECT COUNT(*) FROM tasks WHERE role='speculative'")[0][0] > 0
